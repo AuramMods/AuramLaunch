@@ -14,6 +14,8 @@ Normal frames finish with the latest progress bar. When loading occupies the ren
 
 The client counts completed solver passes, loaded dimensions, spawn chunks and server lifecycle events alongside learned timings. Creation settings and the actual creation have separate histories. AuramEconomy stays on its original thread. Checkpoints in recipe ingestion, solver queues, cycle detection and publication keep the bar moving without waiting for a background solver to get CPU time. KubeJS batches stay on their original pool. Tests and the isolated pack fixture in `tools/entry-qa` cover these paths.
 
+During world entry the client buffers Portalix's decompressed model input and skips Voxy's explicit `System.gc()` request when constructing the renderer on a loading screen. The JVM still controls automatic collections, including full collections under memory pressure. Normal in-game renderer reloads keep their original behavior.
+
 ## Base resource packs
 
 Put ZIPs or unpacked pack directories next to `oresourcepacks/packs.json` in the game directory. List only the packs to load, from lowest to highest priority:
