@@ -26,7 +26,10 @@ public class LaunchProgressTest {
         setup.checkpoint("REGISTRIES", 2_100, .05);
         for (int tick = 1; tick <= 100; tick++) setup.update(tick * 100_000_000L, () -> 0, false);
         assertEquals(.60F, setup.displayed(), .001F);
-        assertFalse(setup.update(11_000_000_000L, () -> -1, false));
+        setup.checkpoint("LAST_KNOWN_STAGE", 11_200, 1);
+        for (int tick = 101; tick <= 300; tick++) assertTrue(setup.update(tick * 100_000_000L, () -> 0, false));
+        assertEquals(.99F, setup.displayed(), .0001F);
+        assertFalse(setup.update(31_000_000_000L, () -> -1, false));
         assertFalse(Files.exists(root.resolve("logs/auram-world-prepare-progress.tsv")));
     }
 

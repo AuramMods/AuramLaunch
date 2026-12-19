@@ -37,9 +37,11 @@ abstract class EconomyProgressMixin {
     @WrapOperation(method = "solve(Lart/arcane/aurameconomy/emc/EmcEconomy$Inputs;J)Lart/arcane/aurameconomy/emc/core/EconomyRun;",
             at = @At(value = "INVOKE", target = "Lart/arcane/aurameconomy/emc/core/EconomyRun;run(Ljava/util/function/Consumer;)Lart/arcane/aurameconomy/emc/core/EconomyRun;"), require = 0)
     private static Object auram$solve(@Coerce Object run, Consumer<?> records, Operation<Object> original) {
-        if (ClientLoadingProgress.current() == null || !RenderSystem.isOnRenderThread()) return original.call(run, records);
+        var attempt = ClientLoadingProgress.current();
+        if (attempt == null || !RenderSystem.isOnRenderThread()) return original.call(run, records);
         ClientLoadingProgress.checkpoint(Phase.EMC_SOLVE);
-        Object result = LoadingWork.solve(() -> original.call(run, records), ClientLoadingProgress::refreshWhileLoading);
+        Object result = LoadingWork.solve(() -> original.call(run, records), ClientLoadingProgress::refreshWhileLoading,
+                attempt::solverPass);
         ClientLoadingProgress.checkpoint(Phase.EMC_PUBLISH);
         return result;
     }

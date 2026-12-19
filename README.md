@@ -8,6 +8,12 @@ Build for Minecraft 1.20.1 and Forge 47.4.10 with Java 17 and `./gradlew clean b
 
 The mixin plugin starts the fallback sampler on both sides. Core signals completion after the dedicated server recipe cache is ready. The client tracks Forge loading, world creation, joins and reloads. Timings stay in `logs/` with seeds in `config/auram/loading-progress/`. The title, splash and Core toast hooks share `config/auram/skip-transitions.json`.
 
+## World entry
+
+Normal frames finish with the latest progress bar. When loading occupies the render thread, checkpoints can redraw that bar over a saved loading background every 125 ms. They use AuramFlow's window handoff or the native window, without running another tick, dispatching input or generating frames. A single uninterrupted driver call or mod callback can still take longer than this interval.
+
+The client counts completed solver passes, loaded dimensions, spawn chunks and server lifecycle events alongside learned timings. Creation settings and the actual creation have separate histories. Only AuramEconomy's detached solve runs on a new worker. The render thread still reads registries, publishes mappings and writes the cache. KubeJS batches stay on their original pool. Tests and the isolated pack fixture in `tools/entry-qa` cover these paths.
+
 ## Base resource packs
 
 Put ZIPs or unpacked pack directories next to `oresourcepacks/packs.json` in the game directory. List only the packs to load, from lowest to highest priority:

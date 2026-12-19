@@ -21,11 +21,18 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.network.Connection;
 import net.minecraft.realms.DisconnectedRealmsScreen;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.ScreenEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerAboutToStartEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
+import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -47,7 +54,8 @@ import static art.arcane.auram.client.launch.ProgressSampler.Workload.WORLD_PREP
 public final class ClientLoadingProgress {
     public enum Phase {
         STARTING_INTEGRATED_SERVER, GENERATING_TERRAIN, CONNECTED, ENCRYPTING, LOGIN_ACCEPTED,
-        PLAYER_LOGIN, RECEIVING_TERRAIN, REGISTRIES, APPLY_RECIPES, EMC_INPUTS, EMC_RECIPES, EMC_SOLVE, EMC_PUBLISH
+        PLAYER_LOGIN, RECEIVING_TERRAIN, REGISTRIES, APPLY_RECIPES, EMC_INPUTS, EMC_RECIPES, EMC_SOLVE, EMC_PUBLISH,
+        CLIENT_RECIPES, CLIENT_TAGS, INDEX_RECIPES, LEVELS_READY, SERVER_INITIALIZED, SERVER_STARTED
     }
 
     private static final long FRAME_INTERVAL = TimeUnit.MILLISECONDS.toNanos(125);
@@ -58,6 +66,8 @@ public final class ClientLoadingProgress {
         return thread;
     });
     private static volatile Attempt current;
+    private static final LoadingFrame.Backdrop BACKDROP = new LoadingFrame.Backdrop();
+    private static Attempt backdropOwner;
     private static LaunchLog log;
     private static int titlePercent = -1;
 
@@ -157,6 +167,40 @@ public final class ClientLoadingProgress {
     }
 
     @SubscribeEvent
+    public static void startingServer(ServerAboutToStartEvent event) {
+        Attempt attempt = current;
+        if (attempt != null && (attempt.workload == WORLD_CREATE || attempt.workload == WORLD_LOAD)) {
+            attempt.server = event.getServer();
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void loadedDimension(LevelEvent.Load event) {
+        Attempt attempt = current;
+        if (attempt != null && event.getLevel() instanceof ServerLevel level && level.getServer() == attempt.server) {
+            attempt.dimension(level.getServer().registryAccess().registryOrThrow(Registries.LEVEL_STEM).size());
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void loadedLevels(ServerStartingEvent event) {
+        Attempt attempt = current;
+        if (attempt != null && event.getServer() == attempt.server) attempt.mark(Phase.LEVELS_READY);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void initializedServer(ServerStartedEvent event) {
+        Attempt attempt = current;
+        if (attempt != null && event.getServer() == attempt.server) attempt.mark(Phase.SERVER_INITIALIZED);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void startedServer(ServerStartedEvent event) {
+        Attempt attempt = current;
+        if (attempt != null && event.getServer() == attempt.server) attempt.mark(Phase.SERVER_STARTED);
+    }
+
+    @SubscribeEvent
     public static void loggedIn(ClientPlayerNetworkEvent.LoggingIn event) {
         Attempt attempt = current;
         if (attempt != null) {
@@ -171,15 +215,38 @@ public final class ClientLoadingProgress {
         if (attempt != null && attempt.playConnection != null) abort(attempt);
     }
 
-    public static void beforeFrame(Minecraft client) {
+    public static void beforeFrame() {
         Attempt attempt = current;
+        if (backdropOwner != null && backdropOwner != attempt) {
+            BACKDROP.clear();
+            backdropOwner = null;
+        }
         if (attempt == null) {
             restoreTitle();
             return;
         }
-        attempt.lastFrameWasLoading = false;
+        attempt.loadingScreen = null;
+    }
+
+    public static void finishFrame(Minecraft client) {
+        Attempt attempt = current;
+        if (attempt == null) return;
+        if (attempt.loadingScreen != null && client.getOverlay() == null) {
+            if (attempt.loadingScreen instanceof LevelLoadingScreen && client.getProgressListener() != null) {
+                attempt.terrain(client.getProgressListener().getProgress());
+            }
+            BACKDROP.capture(client.getMainRenderTarget(), attempt.loadingScreen, attempt.spawnProgress);
+            backdropOwner = attempt;
+            var graphics = new GuiGraphics(client, client.renderBuffers().bufferSource());
+            draw(graphics);
+            graphics.flush();
+            attempt.nextRefresh = System.nanoTime() + FRAME_INTERVAL;
+            restoreTitle();
+            return;
+        }
         if (attempt.playConnection == null) return;
         if (client.screen == null && client.getOverlay() == null && client.level != null && client.player != null
+                && client.level.hasChunkAt(client.player.blockPosition())
                 && attempt.playConnection.isConnected() && client.getConnection() != null
                 && client.getConnection().getConnection() == attempt.playConnection) {
             synchronized (ClientLoadingProgress.class) {
@@ -194,17 +261,21 @@ public final class ClientLoadingProgress {
         Attempt attempt = current;
         Screen screen = event.getScreen();
         if (attempt == null || Minecraft.getInstance().getOverlay() != null) return;
-        if (screen instanceof ConnectScreen || screen instanceof ReceivingLevelScreen
-                || screen instanceof LevelLoadingScreen || screen instanceof ProgressScreen
-                || screen instanceof GenericDirtMessageScreen || screen instanceof RealmsLongRunningMcoTaskScreen) {
-            draw(event.getGuiGraphics());
-            attempt.lastFrameWasLoading = true;
-            attempt.nextRefresh = System.nanoTime() + FRAME_INTERVAL;
-            restoreTitle();
-        }
+        if (loading(screen)) attempt.loadingScreen = screen;
     }
 
-    /** Called at yield points in world preparation and JEI's synchronous client work. */
+    private static boolean loading(Screen screen) {
+        return screen instanceof ConnectScreen || screen instanceof ReceivingLevelScreen
+                || screen instanceof LevelLoadingScreen || screen instanceof ProgressScreen
+                || screen instanceof GenericDirtMessageScreen || screen instanceof RealmsLongRunningMcoTaskScreen;
+    }
+
+    public static boolean showingLoadingView() {
+        if (current == null) return false;
+        Minecraft client = Minecraft.getInstance();
+        return client.getOverlay() == null && (client.screen == null || loading(client.screen));
+    }
+
     public static void refreshWhileLoading() {
         Attempt attempt = current;
         if (attempt == null || !RenderSystem.isOnRenderThread() || attempt.presenting) return;
@@ -220,9 +291,10 @@ public final class ClientLoadingProgress {
     }
 
     private static void present(Attempt attempt) {
+        if (!showingLoadingView()) return;
         Minecraft client = Minecraft.getInstance();
         float progress = attempt.sampler.displayed();
-        if (attempt.lastFrameWasLoading && LoadingFrame.present(client.getWindow(), client.getMainRenderTarget(), progress)) {
+        if (backdropOwner == attempt && LoadingFrame.present(client.getWindow(), BACKDROP, progress)) {
             restoreTitle();
             return;
         }
@@ -255,28 +327,65 @@ public final class ClientLoadingProgress {
         private final ProgressSampler sampler;
         private final EnumSet<Phase> phases = EnumSet.noneOf(Phase.class);
         private volatile long endedAt;
+        private volatile MinecraftServer server;
         private Connection playConnection;
-        private boolean lastFrameWasLoading;
+        private Screen loadingScreen;
         private boolean presenting;
         private long nextRefresh;
+        private int passes, dimensions, spawnProgress;
 
         private Attempt(ProgressSampler.Workload workload, ProgressSampler sampler) {
             this.workload = workload;
             this.sampler = sampler;
         }
 
+        private double preparation(double portion) {
+            return workload == WORLD_PREPARE ? portion : workload == WORLD_LOAD ? portion * .25 : 0;
+        }
+
+        public synchronized void solverPass() {
+            if (endedAt != 0 || ++passes > 64 || Integer.bitCount(passes) != 1) return;
+            double portion = .60 + .04 * (Integer.numberOfTrailingZeros(passes) + 1);
+            sampler.checkpoint("EMC_PASS_" + passes, System.currentTimeMillis(), preparation(portion));
+        }
+
+        private synchronized void dimension(int total) {
+            if (endedAt != 0 || dimensions >= total || phases.contains(Phase.LEVELS_READY)) return;
+            double start = workload == WORLD_CREATE ? .10 : .27;
+            dimensions++;
+            sampler.checkpoint("DIMENSION_" + dimensions, System.currentTimeMillis(),
+                    start + (.44 - start) * dimensions / total);
+        }
+
+        private synchronized void terrain(int percent) {
+            if (endedAt != 0 || percent < spawnProgress + 5 || spawnProgress == 100) return;
+            spawnProgress = Math.min(100, percent / 5 * 5);
+            sampler.checkpoint("SPAWN_" + spawnProgress, System.currentTimeMillis(), .44 + .10 * spawnProgress / 100);
+        }
+
         public synchronized void mark(Phase phase) {
             if (endedAt != 0 || !phases.add(phase)) return;
-            double portion = switch (phase) {
-                case REGISTRIES -> .05;
-                case APPLY_RECIPES -> .30;
-                case EMC_INPUTS -> .40;
-                case EMC_RECIPES -> .50;
-                case EMC_SOLVE -> .60;
-                case EMC_PUBLISH -> .95;
+            boolean remote = workload == SERVER_JOIN;
+            double floor = switch (phase) {
+                case REGISTRIES -> preparation(.05);
+                case APPLY_RECIPES -> preparation(.30);
+                case EMC_INPUTS -> preparation(.40);
+                case EMC_RECIPES -> preparation(.50);
+                case EMC_SOLVE -> preparation(.60);
+                case EMC_PUBLISH -> preparation(.95);
+                case STARTING_INTEGRATED_SERVER -> workload == WORLD_CREATE ? .05 : .25;
+                case GENERATING_TERRAIN -> workload == WORLD_CREATE ? .10 : .27;
+                case LEVELS_READY -> .55;
+                case SERVER_INITIALIZED -> .61;
+                case SERVER_STARTED -> .68;
+                case CONNECTED -> remote ? .03 : .70;
+                case LOGIN_ACCEPTED -> remote ? .20 : .72;
+                case RECEIVING_TERRAIN -> remote ? .40 : .78;
+                case CLIENT_RECIPES -> remote ? .50 : .80;
+                case CLIENT_TAGS -> remote ? .55 : .82;
+                case INDEX_RECIPES -> remote ? .70 : .88;
                 default -> 0;
             };
-            double floor = workload == WORLD_PREPARE ? portion : workload == WORLD_LOAD ? portion * .20 : 0;
             sampler.checkpoint(phase.name(), System.currentTimeMillis(), floor);
         }
     }

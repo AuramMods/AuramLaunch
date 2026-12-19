@@ -88,6 +88,7 @@ final class ProgressSampler {
             sample(endsAt);
         }
         target = Math.max(target, checkpointFloor);
+        if (workload.reportInterval == 0) target = Math.min(.99, target);
         if (end > 0 && !saved) {
             saved = true;
             try {

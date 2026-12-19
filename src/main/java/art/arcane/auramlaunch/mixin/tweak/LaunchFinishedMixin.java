@@ -29,7 +29,13 @@ abstract class LaunchFinishedMixin {
     @Inject(method = "runTick", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/renderer/GameRenderer;render(FJZ)V"))
     private void auram$beforeRenderingAFrame(CallbackInfo ci) {
-        ClientLoadingProgress.beforeFrame((Minecraft) (Object) this);
+        ClientLoadingProgress.beforeFrame();
+    }
+
+    @Inject(method = "runTick", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/minecraftforge/event/ForgeEventFactory;onRenderTickEnd(F)V", remap = false))
+    private void auram$finishLoadingFrame(CallbackInfo ci) {
+        ClientLoadingProgress.finishFrame((Minecraft) (Object) this);
     }
 
     @Inject(method = "destroy", at = @At("HEAD"))
