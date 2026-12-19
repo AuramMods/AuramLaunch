@@ -20,6 +20,7 @@ final class ProgressSampler {
         CLIENT_STARTUP("auram-launch-progress.tsv", "Launch", 5),
         SERVER_STARTUP("auram-server-startup-progress.tsv", "Server startup", 1),
         SERVER_JOIN("auram-server-join-progress.tsv", "Server join", 0),
+        WORLD_PREPARE("auram-world-prepare-progress.tsv", "World setup", 0),
         WORLD_CREATE("auram-world-create-progress.tsv", "World creation", 0),
         WORLD_LOAD("auram-world-load-progress.tsv", "World load", 0);
 
@@ -46,6 +47,7 @@ final class ProgressSampler {
     private double target;
     private double eased;
     private volatile float displayed;
+    private volatile double checkpointFloor;
     private long nextRead;
     private long nextReport;
     private boolean saved;
@@ -67,6 +69,11 @@ final class ProgressSampler {
         checkpoints.add(new LaunchLog.Entry(millis, LaunchLog.hash("auram-load-checkpoint", name)));
     }
 
+    void checkpoint(String name, long millis, double floor) {
+        checkpointFloor = Math.max(checkpointFloor, floor);
+        checkpoint(name, millis);
+    }
+
     /** Returns whether the worker should schedule another update. */
     boolean update(long now, LongSupplier endsAt, boolean finishAnimation) {
         long end = endsAt.getAsLong();
@@ -77,9 +84,10 @@ final class ProgressSampler {
         }
 
         if (!saved && (end > 0 || nextRead == 0 || now - nextRead >= 0)) {
-            nextRead = now + TimeUnit.SECONDS.toNanos(1);
+            nextRead = now + TimeUnit.MILLISECONDS.toNanos(workload.reportInterval == 0 ? 250 : 1000);
             sample(endsAt);
         }
+        target = Math.max(target, checkpointFloor);
         if (end > 0 && !saved) {
             saved = true;
             try {

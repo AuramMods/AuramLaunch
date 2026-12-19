@@ -9,6 +9,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(CreateWorldScreen.class)
 abstract class CreateWorldProgressMixin {
+    @Inject(method = "openFresh", at = @At("HEAD"))
+    private static void auram$prepareWorldData(CallbackInfo ci) {
+        ClientLoadingProgress.prepareWorld();
+    }
+
     @Inject(method = "createNewWorld", at = @At("HEAD"))
     private void auram$startWorldCreation(CallbackInfo ci) {
         ClientLoadingProgress.createWorld();

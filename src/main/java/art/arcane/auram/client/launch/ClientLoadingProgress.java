@@ -41,14 +41,16 @@ import java.util.concurrent.TimeUnit;
 import static art.arcane.auram.client.launch.ProgressSampler.Workload.SERVER_JOIN;
 import static art.arcane.auram.client.launch.ProgressSampler.Workload.WORLD_CREATE;
 import static art.arcane.auram.client.launch.ProgressSampler.Workload.WORLD_LOAD;
+import static art.arcane.auram.client.launch.ProgressSampler.Workload.WORLD_PREPARE;
 
 @Mod.EventBusSubscriber(modid = AuramLaunch.MOD_ID, value = Dist.CLIENT)
 public final class ClientLoadingProgress {
     public enum Phase {
         STARTING_INTEGRATED_SERVER, GENERATING_TERRAIN, CONNECTED, ENCRYPTING, LOGIN_ACCEPTED,
-        PLAYER_LOGIN, RECEIVING_TERRAIN
+        PLAYER_LOGIN, RECEIVING_TERRAIN, REGISTRIES, APPLY_RECIPES, EMC_INPUTS, EMC_RECIPES, EMC_SOLVE, EMC_PUBLISH
     }
 
+    private static final long FRAME_INTERVAL = TimeUnit.MILLISECONDS.toNanos(125);
     private static final ArrayDeque<Attempt> PENDING = new ArrayDeque<>();
     private static final ScheduledExecutorService WORKER = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task, "Auram loading progress");
@@ -67,6 +69,10 @@ public final class ClientLoadingProgress {
 
     public static void createWorld() {
         begin(WORLD_CREATE, true);
+    }
+
+    public static void prepareWorld() {
+        begin(WORLD_PREPARE, false);
     }
 
     public static void loadWorld() {
@@ -91,6 +97,13 @@ public final class ClientLoadingProgress {
 
     public static Attempt current() {
         return current;
+    }
+
+    public static void checkpoint(Phase phase) {
+        Attempt attempt = current;
+        if (attempt == null || !RenderSystem.isOnRenderThread()) return;
+        attempt.mark(phase);
+        refreshWhileLoading();
     }
 
     public static synchronized void abort(Attempt attempt) {
@@ -126,7 +139,11 @@ public final class ClientLoadingProgress {
         Attempt attempt = current;
         if (attempt == null) return;
         Screen next = event.getNewScreen();
-        if (next instanceof ReceivingLevelScreen) {
+        if (next instanceof CreateWorldScreen && attempt.workload == WORLD_PREPARE) {
+            synchronized (ClientLoadingProgress.class) {
+                if (current == attempt) end(attempt, System.currentTimeMillis());
+            }
+        } else if (next instanceof ReceivingLevelScreen) {
             attempt.mark(Phase.RECEIVING_TERRAIN);
         } else if (next instanceof LevelLoadingScreen) {
             attempt.mark(Phase.GENERATING_TERRAIN);
@@ -182,7 +199,7 @@ public final class ClientLoadingProgress {
                 || screen instanceof GenericDirtMessageScreen || screen instanceof RealmsLongRunningMcoTaskScreen) {
             draw(event.getGuiGraphics());
             attempt.lastFrameWasLoading = true;
-            attempt.nextRefresh = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            attempt.nextRefresh = System.nanoTime() + FRAME_INTERVAL;
             restoreTitle();
         }
     }
@@ -190,11 +207,19 @@ public final class ClientLoadingProgress {
     /** Called at yield points in world preparation and JEI's synchronous client work. */
     public static void refreshWhileLoading() {
         Attempt attempt = current;
-        if (attempt == null || !RenderSystem.isOnRenderThread()) return;
+        if (attempt == null || !RenderSystem.isOnRenderThread() || attempt.presenting) return;
         long now = System.nanoTime();
         if ((attempt.nextRefresh != 0 && now - attempt.nextRefresh < 0) || LaunchProgress.collecting()) return;
-        attempt.nextRefresh = now + TimeUnit.SECONDS.toNanos(1);
+        attempt.nextRefresh = now + FRAME_INTERVAL;
+        attempt.presenting = true;
+        try {
+            present(attempt);
+        } finally {
+            attempt.presenting = false;
+        }
+    }
 
+    private static void present(Attempt attempt) {
         Minecraft client = Minecraft.getInstance();
         float progress = attempt.sampler.displayed();
         if (attempt.lastFrameWasLoading && LoadingFrame.present(client.getWindow(), client.getMainRenderTarget(), progress)) {
@@ -232,6 +257,7 @@ public final class ClientLoadingProgress {
         private volatile long endedAt;
         private Connection playConnection;
         private boolean lastFrameWasLoading;
+        private boolean presenting;
         private long nextRefresh;
 
         private Attempt(ProgressSampler.Workload workload, ProgressSampler sampler) {
@@ -240,7 +266,18 @@ public final class ClientLoadingProgress {
         }
 
         public synchronized void mark(Phase phase) {
-            if (endedAt == 0 && phases.add(phase)) sampler.checkpoint(phase.name(), System.currentTimeMillis());
+            if (endedAt != 0 || !phases.add(phase)) return;
+            double portion = switch (phase) {
+                case REGISTRIES -> .05;
+                case APPLY_RECIPES -> .30;
+                case EMC_INPUTS -> .40;
+                case EMC_RECIPES -> .50;
+                case EMC_SOLVE -> .60;
+                case EMC_PUBLISH -> .95;
+                default -> 0;
+            };
+            double floor = workload == WORLD_PREPARE ? portion : workload == WORLD_LOAD ? portion * .20 : 0;
+            sampler.checkpoint(phase.name(), System.currentTimeMillis(), floor);
         }
     }
 }

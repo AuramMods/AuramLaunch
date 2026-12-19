@@ -16,6 +16,21 @@ public class LaunchProgressTest {
     @Rule public final TemporaryFolder temp = new TemporaryFolder();
 
     @Test
+    public void newWorkloadAdvancesOnlyToCompletedMilestones() throws Exception {
+        var root = temp.newFolder().toPath();
+        var log = new LaunchLog(root.resolve("latest.log"), ZoneOffset.UTC, 1_000);
+        var setup = new ProgressSampler(log, root, ProgressSampler.Workload.WORLD_PREPARE, 1_000);
+        setup.update(1, () -> 0, false);
+        assertEquals(0F, setup.displayed(), 0F);
+        setup.checkpoint("EMC_SOLVE", 2_000, .60);
+        setup.checkpoint("REGISTRIES", 2_100, .05);
+        for (int tick = 1; tick <= 100; tick++) setup.update(tick * 100_000_000L, () -> 0, false);
+        assertEquals(.60F, setup.displayed(), .001F);
+        assertFalse(setup.update(11_000_000_000L, () -> -1, false));
+        assertFalse(Files.exists(root.resolve("logs/auram-world-prepare-progress.tsv")));
+    }
+
+    @Test
     public void samplesOnlyNewCompleteCurrentLaunchLinesAndHashesStableContent() throws Exception {
         var path = temp.newFile("latest.log").toPath();
         long processStart = Instant.parse("2026-11-29T23:59:59Z").toEpochMilli();
