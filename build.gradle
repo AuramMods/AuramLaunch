@@ -1,0 +1,103 @@
+plugins {
+    id 'com.gradleup.shadow' version '8.3.6' apply false
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.spongepowered.mixin' version '0.7.38'
+}
+
+version = mod_version
+group = 'art.arcane.auramlaunch'
+base.archivesName = mod_name
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+jarJar.enable()
+
+minecraft {
+    mappings channel: 'official', version: minecraft_version
+}
+
+mixin {
+    add sourceSets.main, 'auramlaunch.refmap.json'
+    config 'mixins.auramlaunch.json'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    compileOnly(annotationProcessor('io.github.llamalad7:mixinextras-common:0.5.0'))
+    implementation(jarJar('io.github.llamalad7:mixinextras-forge:0.5.0')) {
+        jarJar.ranged(it, '[0.5.0,)')
+    }
+
+
+    testImplementation 'junit:junit:4.13.2'
+}
+
+tasks.named('processResources', ProcessResources) {
+    def properties = [mod_id: mod_id, mod_name: mod_name, mod_version: mod_version]
+    inputs.properties properties
+    filesMatching('META-INF/mods.toml') { expand properties }
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.incremental = false
+    options.encoding = 'UTF-8'
+    outputs.file(layout.buildDirectory.file('tmp/compileJava/compileJava-refmap.json'))
+    outputs.file(layout.buildDirectory.file('tmp/compileJava/compileJava-mappings.tsrg'))
+}
+
+tasks.named('jar', Jar) {
+    archiveClassifier = 'slim'
+    manifest.attributes('Implementation-Title': mod_name, 'Implementation-Version': mod_version,
+            'MixinConfigs': 'mixins.auramlaunch.json')
+    finalizedBy 'reobfJar'
+}
+
+tasks.named('jarJar') {
+    archiveClassifier = ''
+    manifest.from(tasks.jar.manifest)
+    finalizedBy 'reobfJarJar'
+}
+
+reobf {
+    jarJar {
+        extraMappings.from layout.buildDirectory.file('tmp/compileJava/compileJava-mappings.tsrg')
+    }
+}
+
+tasks.named('assemble') { dependsOn 'reobfJarJar' }
+
+tasks.register('brandingZip', Zip) {
+    dependsOn ':bootstrap:shadowJar'
+    archiveFileName = "auram-branding-${project.version}.zip"
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from('branding')
+    from(project(':bootstrap').layout.buildDirectory.file('libs/auram-bootstrap.jar'))
+}
+tasks.named('assemble') { dependsOn 'brandingZip' }
+tasks.named('build') { dependsOn ':bootstrap:build' }
+
+// Forge discovers transformation services before game mods, so the early splash ships in its own jar.
+sourceSets {
+    launchEarly {
+        java.srcDir 'src/main/java'
+        java.include 'art/arcane/auram/launchbootstrap/**'
+        java.include 'art/arcane/auram/client/launch/LaunchLog.java'
+        java.include 'art/arcane/auram/client/launch/LaunchProgress.java'
+        java.include 'art/arcane/auram/client/launch/LaunchSignature.java'
+        java.include 'art/arcane/auram/client/launch/ProgressSampler.java'
+        compileClasspath += sourceSets.main.compileClasspath
+    }
+}
+
+tasks.register('launchEarlyJar', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
+    dependsOn tasks.named('launchEarlyClasses')
+    archiveBaseName = 'auram-launch-early'
+    from sourceSets.launchEarly.output
+    configurations = []
+    relocate 'art.arcane.auram.client.launch', 'art.arcane.auram.launchbootstrap.internal.progress'
+    manifest.attributes('Automatic-Module-Name': 'auram.launch.early', 'Implementation-Version': project.version)
+}
+tasks.named('assemble') { dependsOn 'launchEarlyJar' }
