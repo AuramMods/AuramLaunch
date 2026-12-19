@@ -2,7 +2,7 @@
 
 AuramLaunch owns startup and loading progress, application branding, title and splash transitions and base resource packs.
 
-Install `AuramLaunch-1.0.0.jar` on both sides with AuramCore 1.0.443 or later. Older releases of Core already include this functionality. Keep the existing `AuramLaunchEarly-1.0.227.jar` transformation service in `mods/` and the Java agent at `branding/auram-bootstrap.jar`. Both are compatible with this release and neither replaces the Forge jar. See [the launcher contract](docs/BRANDING.md) for packaging and installation.
+Install `AuramLaunch-1.0.1.jar` on both sides with AuramCore 1.0.443 or later. Older releases of Core already include this functionality. Keep the existing `AuramLaunchEarly-1.0.227.jar` transformation service in `mods/` and the Java agent at `branding/auram-bootstrap.jar`. Both are compatible with this release and neither replaces the Forge jar. See [the launcher contract](docs/BRANDING.md) for packaging and installation.
 
 Build for Minecraft 1.20.1 and Forge 47.4.10 with Java 17 and `./gradlew clean build --no-daemon`. Publish the reobfuscated `AuramLaunch-<version>.jar` from `build/libs`, not a development or slim jar. Set `mod_version` in `gradle.properties` for later releases.
 
