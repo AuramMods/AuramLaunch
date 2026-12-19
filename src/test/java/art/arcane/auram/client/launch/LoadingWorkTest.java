@@ -3,6 +3,7 @@ package art.arcane.auram.client.launch;
 import org.junit.Test;
 
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
@@ -13,42 +14,40 @@ import static org.junit.Assert.*;
 
 public class LoadingWorkTest {
     @Test(timeout = 5000)
-    public void servicesProgressOnTheOwnerBeforeReturningTheDetachedResult() {
+    public void servicesProgressOnTheOwnerWhileWaitingForABatch() {
         Thread owner = Thread.currentThread();
         CountDownLatch refreshed = new CountDownLatch(2);
         Object output = new Object();
-        var passes = new AtomicInteger();
-        Object result = LoadingWork.solve(() -> {
+        var task = CompletableFuture.supplyAsync(() -> {
             assertNotSame(owner, Thread.currentThread());
-            LoadingWork.completedPass();
             try {
                 assertTrue(refreshed.await(3, TimeUnit.SECONDS));
             } catch (InterruptedException failure) {
                 throw new AssertionError(failure);
             }
             return output;
-        }, () -> {
+        });
+        Object result = LoadingWork.await(task, () -> {
             assertSame(owner, Thread.currentThread());
             refreshed.countDown();
-        }, passes::incrementAndGet);
-        LoadingWork.completedPass();
-        assertEquals(1, passes.get());
+        });
         assertSame(output, result);
     }
 
-    @Test
+    @Test(timeout = 5000)
     public void restoresInterruptAndRethrowsTheOriginalFailure() {
         IllegalStateException failure = new IllegalStateException();
+        var pending = new CompletableFuture<Void>();
         Thread.currentThread().interrupt();
         try {
             assertSame(failure, assertThrows(IllegalStateException.class,
-                    () -> LoadingWork.solve(() -> { throw failure; }, () -> {}, () -> {})));
+                    () -> LoadingWork.await(pending, () -> pending.completeExceptionally(failure))));
         } finally {
             assertTrue(Thread.interrupted());
         }
         AssertionError error = new AssertionError();
         assertSame(error, assertThrows(AssertionError.class,
-                () -> LoadingWork.solve(() -> { throw error; }, () -> {}, () -> {})));
+                () -> LoadingWork.await(CompletableFuture.failedFuture(error), () -> {})));
     }
 
     @Test(timeout = 5000)
@@ -56,7 +55,7 @@ public class LoadingWorkTest {
         var failure = new IllegalStateException("window lost");
         var release = new CountDownLatch(1);
         var completed = new CountDownLatch(1);
-        assertSame(failure, assertThrows(IllegalStateException.class, () -> LoadingWork.solve(() -> {
+        var task = CompletableFuture.supplyAsync(() -> {
             try {
                 assertTrue(release.await(3, TimeUnit.SECONDS));
             } catch (InterruptedException interrupted) {
@@ -64,10 +63,11 @@ public class LoadingWorkTest {
             }
             completed.countDown();
             return true;
-        }, () -> {
+        });
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> LoadingWork.await(task, () -> {
             release.countDown();
             throw failure;
-        }, () -> {})));
+        })));
         assertEquals(0, completed.getCount());
     }
 

@@ -12,7 +12,7 @@ The mixin plugin starts the fallback sampler on both sides. Core signals complet
 
 Normal frames finish with the latest progress bar. When loading occupies the render thread, checkpoints can redraw that bar over a saved loading background every 125 ms. They use AuramFlow's window handoff or the native window, without running another tick, dispatching input or generating frames. A single uninterrupted driver call or mod callback can still take longer than this interval.
 
-The client counts completed solver passes, loaded dimensions, spawn chunks and server lifecycle events alongside learned timings. Creation settings and the actual creation have separate histories. Only AuramEconomy's detached solve runs on a new worker. The render thread still reads registries, publishes mappings and writes the cache. KubeJS batches stay on their original pool. Tests and the isolated pack fixture in `tools/entry-qa` cover these paths.
+The client counts completed solver passes, loaded dimensions, spawn chunks and server lifecycle events alongside learned timings. Creation settings and the actual creation have separate histories. AuramEconomy stays on its original thread. Checkpoints in recipe ingestion, solver queues, cycle detection and publication keep the bar moving without waiting for a background solver to get CPU time. KubeJS batches stay on their original pool. Tests and the isolated pack fixture in `tools/entry-qa` cover these paths.
 
 ## Base resource packs
 

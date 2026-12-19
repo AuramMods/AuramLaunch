@@ -344,7 +344,8 @@ public final class ClientLoadingProgress {
         }
 
         public synchronized void solverPass() {
-            if (endedAt != 0 || ++passes > 64 || Integer.bitCount(passes) != 1) return;
+            if (endedAt != 0 || !phases.contains(Phase.EMC_SOLVE) || phases.contains(Phase.EMC_PUBLISH)
+                    || ++passes > 64 || Integer.bitCount(passes) != 1) return;
             double portion = .60 + .04 * (Integer.numberOfTrailingZeros(passes) + 1);
             sampler.checkpoint("EMC_PASS_" + passes, System.currentTimeMillis(), preparation(portion));
         }
